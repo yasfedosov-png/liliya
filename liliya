@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Лилия из символов</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:100%;height:100%;background:#030006;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(function(){
+'use strict';
+
+var canvas = document.getElementById('c');
+var ctx = canvas.getContext('2d', { alpha: false });
+
+var CW = 0, CH = 0, DPR = 1, bgGrad = null;
+
+/* ---------- фон ---------- */
+function buildBg(){
+  var w = canvas.width, h = canvas.height;
+  var cx = w * 0.5, cy = h * 0.5;
+  var r  = Math.max(w, h) * 0.72;
+  var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+  g.addColorStop(0,    'rgba(30,12,44,1)');
+  g.addColorStop(0.30, 'rgba(15,5,27,1)');
+  g.addColorStop(0.65, 'rgba(7,1,14,1)');
+  g.addColorStop(1,    'rgba(2,0,5,1)');
+  bgGrad = g;
+}
+
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  CW = window.innerWidth;
+  CH = window.innerHeight;
+  canvas.width  = Math.max(1, Math.floor(CW * DPR));
+  canvas.height = Math.max(1, Math.floor(CH * DPR));
+  canvas.style.width  = CW + 'px';
+  canvas.style.height = CH + 'px';
+  buildBg();
+}
+
+/* ---------- алфавит: латиница + знаки препинания ---------- */
+var CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,;:!?'\"()[]{}-–—+=*/%$#@&~|^_<>\\";
+
+function rndChar(){
+  return CHARS.charAt((Math.random() * CHARS.length) | 0);
+}
+
+/* ---------- геометрия лепестка ---------- */
+var CELL       = 11;    // шаг сетки символов
+var PETAL_LEN  = 190;   // длина лепестка
+var PETAL_WID  = 82;    // ширина лепестка
+
+// форма лепестка: узкое основание -> широкий верх -> острый кончик
+function petalShape(u){
+  return Math.pow(Math.sin(Math.PI * Math.pow(u, 0.75)), 0.85);
+}
+
+function makePetal(len, wid){
+  var cells = [];
+  var rows  = Math.max(3, Math.round(len / CELL));
+  var nCols = Math.max(2, Math.round(wid / CELL));
+
+  for (var i = 0; i < rows; i++){
+    var u  = (i + 0.5) / rows;
+    var hw = petalShape(u) * wid * 0.5;
+    if (hw < 2.5) continue;
+    var x = u * len;
+
+    for (var j = 0; j <= nCols; j++){
+      var y = (j / nCols - 0.5) * wid;
+      if (Math.abs(y) > hw) continue;      // оставляем только внутри контура
+      cells.push({
+        x: x, y: y, u: u,
+        ch: rndChar(),
+        next: 0.15 + Math.random() * 1.8,
+        flash: Math.random() * 0.6
+      });
+    }
+  }
+  return cells;
+}
+
+/* ---------- сборка цветка ---------- */
+var petals = [];
+for (var i = 0; i < 6; i++){
+  petals.push({
+    angle: i * Math.PI * 2 / 6,
+    bend: 0.26,                      // лёгкий изгиб — эффект "вертушки"
+    cells: makePetal(PETAL_LEN, PETAL_WID)
+  });
+}
+
+/* тычинки */
+var stamens = [];
+for (var i = 0; i < 6; i++){
+  var a   = (i + 0.5) * Math.PI * 2 / 6;
+  var len = PETAL_LEN * (0.33 + (i % 2) * 0.07);
+  var cells = [];
+  var n = Math.round(len / CELL);
+
+  for (var k = 0; k < n; k++){
+    var u = (k + 0.5) / n;
+    cells.push({
+      x: u * len,
+      y: Math.sin(u * Math.PI) * 5 * ((i % 2) ? 1 : -1),
+      u: u,
+      ch: rndChar(),
+      next: 0.2 + Math.random() * 1.4,
+      flash: Math.random() * 0.5
+    });
+  }
+  // пыльник на конце
+  for (var k2 = 0; k2 < 10; k2++){
+    var aa = k2 * 2.3999632;
+    var rr = Math.sqrt(k2 / 10) * 8;
+    cells.push({
+      x: len + Math.cos(aa) * rr,
+      y: Math.sin(aa) * rr,
+      u: 0.9,
+      ch: rndChar(),
+      next: 0.2 + Math.random() * 1.4,
+      flash: Math.random() * 0.5
+    });
+  }
+  stamens.push({ angle: a, cells: cells });
+}
+
+/* серединка (спираль Фибоначчи) */
+var centerCells = [];
+for (var i = 0; i < 20; i++){
+  var aa = i * 2.3999632;
+  var rr = Math.sqrt(i / 20) * 17;
+  centerCells.push({
+    x: Math.cos(aa) * rr,
+    y: Math.sin(aa) * rr,
+    u: 0.05,
+    ch: rndChar(),
+    next: 0.2 + Math.random() * 1.4,
+    flash: Math.random() * 0.5
+  });
+}
+
+/* ---------- отрисовка группы символов ---------- */
+function drawCells(cells, lenScale, widScale, bend, T, alphaMul, hueBase, hueSpan, brightBase){
+  for (var i = 0; i < cells.length; i++){
+    var c = cells[i];
+
+    // вечно меняющийся символ
+    if (T > c.next){
+      c.ch = rndChar();
+      c.flash = 1;
+      c.next = T + 0.07 + Math.random() * 0.85;
+    }
+    c.flash *= 0.90;
+
+    var u  = c.u;
+    var px = c.x * lenScale;
+    var py = c.y * widScale + bend * u * u * 55;
+
+    // бегущая цветовая волна
+    var h = (hueBase - u * hueSpan + Math.sin(T * 0.85 + c.x * 0.03) * 26) % 360;
+    if (h < 0) h += 360;
+
+    var light = brightBase + 34 * (1 - u) + c.flash * 42;
+    if (light > 92) light = 92;
+
+    var alpha = (0.45 + c.flash * 0.55) * alphaMul;
+    if (alpha > 1) alpha = 1;
+
+    ctx.fillStyle = 'hsla(' + (h | 0) + ',100%,' + (light | 0) + '%,' + alpha.toFixed(3) + ')';
+    ctx.fillText(c.ch, px, py);
+  }
+}
+
+/* ---------- главный цикл ---------- */
+var startTime = null;
+
+function frame(now){
+  if (startTime === null) startTime = now;
+  var T = (now - startTime) / 1000;
+
+  /* фон */
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  /* общее раскрытие */
+  var gRaw = (T - 0.3) / 4.6;
+  if (gRaw < 0) gRaw = 0; else if (gRaw > 1) gRaw = 1;
+  var gB = 1 - Math.pow(1 - gRaw, 3);           // easeOutCubic
+
+  var breathe    = 1 + Math.sin(T * 0.7) * 0.022;
+  var minSide    = Math.min(CW, CH);
+  var baseScale  = Math.min(2.6, (minSide * 0.44) / PETAL_LEN);
+  var scale      = baseScale * (0.16 + 0.84 * gB) * breathe;
+  var rot        = T * 0.22;
+  var cx = CW * 0.5, cy = CH * 0.5;
+
+  ctx.setTransform(DPR * scale, 0, 0, DPR * scale, DPR * cx, DPR * cy);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 11px "Courier New", Courier, monospace';
+
+  /* лепестки — раскрываются по очереди */
+  for (var pi = 0; pi < petals.length; pi++){
+    var pet = petals[pi];
+    var raw = (T - 0.3 - pi * 0.12) / 3.8;
+    if (raw < 0) raw = 0; else if (raw > 1) raw = 1;
+    var b  = 1 - Math.pow(1 - raw, 3);
+    var ls = 0.28 + 0.72 * b;
+    var ws = 0.22 + 0.78 * b;
+    var am = 0.30 + 0.70 * b;
+
+    ctx.save();
+    ctx.rotate(pet.angle + rot);
+    drawCells(pet.cells, ls, ws, pet.bend, T, am, 328, 88, 40);
+    ctx.restore();
+  }
+
+  /* тычинки */
+  for (var si = 0; si < stamens.length; si++){
+    var st = stamens[si];
+    var raw2 = (T - 0.9) / 3.2;
+    if (raw2 < 0) raw2 = 0; else if (raw2 > 1) raw2 = 1;
+    var b2 = 1 - Math.pow(1 - raw2, 3);
+
+    ctx.save();
+    ctx.rotate(st.angle + rot * 0.85);
+    drawCells(st.cells, 0.30 + 0.70 * b2, 1, 0, T, 0.20 + 0.80 * b2, 48, -22, 55);
+    ctx.restore();
+  }
+
+  /* серединка */
+  var raw3 = (T - 0.1) / 2.5;
+  if (raw3 < 0) raw3 = 0; else if (raw3 > 1) raw3 = 1;
+  var b3 = 1 - Math.pow(1 - raw3, 3);
+
+  ctx.save();
+  ctx.rotate(rot * 1.2);
+  drawCells(centerCells, 0.35 + 0.65 * b3, 0.35 + 0.65 * b3, 0, T,
+            0.25 + 0.75 * b3, 52, 0, 60);
+  ctx.restore();
+
+  requestAnimationFrame(frame);
+}
+
+/* ---------- старт ---------- */
+window.addEventListener('resize', resize);
+resize();
+requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>
